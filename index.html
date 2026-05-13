@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Archimedes: Deep Sea Protocol</title>
+
+<style>
+
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
+
+body{
+    overflow:hidden;
+    background:black;
+    font-family:Arial, sans-serif;
+    --blur:0px;
+}
+
+canvas{
+    display:block;
+    filter:blur(var(--blur));
+}
+
+#hud{
+    position:fixed;
+    top:15px;
+    left:15px;
+    z-index:20;
+    color:white;
+    text-shadow:0 0 10px black;
+    font-size:18px;
+}
+
+#hud div{
+    margin-bottom:8px;
+}
+
+#oxygenContainer{
+    width:260px;
+    height:30px;
+    border-radius:20px;
+    overflow:hidden;
+    border:2px solid rgba(255,255,255,0.6);
+    background:rgba(0,0,0,0.5);
+    position:relative;
+}
+
+#oxygenBar{
+    height:100%;
+    width:100%;
+    background:linear-gradient(90deg,#4fffff,#0077ff);
+    transition:width 0.1s linear;
+}
+
+#oxygenText{
+    position:absolute;
+    width:100%;
+    text-align:center;
+    top:4px;
+    color:white;
+    font-weight:bold;
+    text-shadow:0 0 6px black;
+}
+
+#message{
+    position:fixed;
+    bottom:35px;
+    left:50%;
+    transform:translateX(-50%);
+    color:white;
+    z-index:50;
+    font-size:24px;
+    text-shadow:0 0 12px black;
+}
+
+#shop{
+    position:fixed;
+    top:20px;
+    right:20px;
+    width:320px;
+    background:rgba(0,0,0,0.85);
+    border:2px solid #44ffff;
+    border-radius:12px;
+    padding:16px;
+    color:white;
+    z-index:100;
+    display:none;
+    backdrop-filter:blur(8px);
+}
+
+#shop h2{
+    margin-bottom:12px;
+    color:#44ffff;
+}
+
+.shopItem{
+    border:1px solid rgba(255,255,255,0.2);
+    padding:12px;
+    border-radius:8px;
+    margin-bottom:12px;
+}
+
+button{
+    margin-top:10px;
+    padding:8px 12px;
+    border:none;
+    border-radius:6px;
+    background:#0088aa;
+    color:white;
+    cursor:pointer;
+    font-size:15px;
+}
+
+button:hover{
+    background:#00bbdd;
+}
+</style>
+</head>
+<body>
+
+<div id="hud">
+
+    <div id="depth">Depth: 0m</div>
+
+    <div id="cargo">Cargo: 0</div>
+
+    <div id="vault">Vault: 0 💎</div>
+
+    <div id="upgradeInfo">
+        O₂ Tank Lv.1 | Engine Lv.1
+    </div>
+
+    <div id="oxygenContainer">
+        <div id="oxygenBar"></div>
+        <div id="oxygenText">100s</div>
+    </div>
+
+</div>
+
+<div id="shop">
+
+    <h2>Workshop</h2>
+
+    <div class="shopItem">
+        <strong>Oxygen Tank Upgrade</strong><br>
+        +25 Oxygen Capacity<br>
+        Cost: 5 💎<br>
+        <button onclick="buyOxygen()">
+            Upgrade O₂ Tank
+        </button>
+    </div>
+
+    <div class="shopItem">
+        <strong>Engine Upgrade</strong><br>
+        Faster Propulsion<br>
+        Cost: 7 💎<br>
+        <button onclick="buyEngine()">
+            Upgrade Engine
+        </button>
+    </div>
+
+</div>
+
+<div id="message"></div>
+
+<canvas id="game"></canvas>
+
+<script>
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+function resize(){
+    canvas.width = innerWidth;
+    canvas.height = innerHeight;
+}
+resize();
+addEventListener("resize",resize);
+
+const WORLD_WIDTH = 1400;
+const WORLD_DEPTH = 7000;
+const WATER_LEVEL = 400;
+
+const keys = {};
+
+addEventListener("keydown",e=>{
+    keys[e.key.toLowerCase()] = true;
+});
+
+addEventListener("keyup",e=>{
+    keys[e.key.toLowerCase()] = false;
+});
+
+const camera = {
+    x:0,
+    y:0
+};
+
+const player = {
+
+    x:250,
+    y:220,
+
+    w:90,
+    h:42,
+
+    vx:0,
+    vy:0,
+
+    angle:0,
+
+    speed:0.55,
+
+    oxygenMax:100,
+    oxygen:100,
+
+    cargo:0,
+    vault:0,
+
+    oxygenLevel:1,
+    engineLevel:1,
+
+    alive:true
+};
+
+const chest = {
+    x:260,
+    y:340
+};
+
+const workshop = {
+    x:980,
+    y:340
+};
+
+const diamonds = [];
+const bubbles = [];
+const particles = [];
+const plants = [];
+const platforms = [];
+
+platforms.push({
+    x:120,
+    y:360,
+    w:320
+});
+
+platforms.push({
+    x:820,
+    y:360,
+    w:320
+});
+
+for(let i=0;i<40;i++){
+
+    const px = Math.random()*(WORLD_WIDTH-200);
+    const py = 700 + i*150;
+
+    platforms.push({
+        x:px,
+        y:py,
+        w:150 + Math.random()*120
+    });
+
+    for(let j=0;j<4;j++){
+
+        plants.push({
+            x:px + Math.random()*120,
+            y:py,
+            type:Math.floor(Math.random()*3)
+        });
+    }
+}
+
+for(let i=0;i<50;i++){
+
+    diamonds.push({
+        x:Math.random()*(WORLD_WIDTH-100)+50,
+        y:700 + Math.random()*(WORLD_DEPTH-900),
+        collected:false,
+        shape:["kite","emerald","hex"][Math.floor(Math.random()*3)]
+    });
+}
+
+const workshopImg = new Image();
+const chestImg = new Image();
+
+const plant1 = new Image();
+const plant2 = new Image();
+const plant3 = new Image();
+
+workshopImg.src = "workshop.png";
+chestImg.src = "chest.png";
+
+plant1.src = "plant1.png";
+plant2.src = "plant2.png";
+plant3.src = "plant3.png";
+
+function setMessage(text){
+
+    document.getElementById("message").innerText = text;
+
+    clearTimeout(window.msgTimeout);
+
+    window.msgTimeout = setTimeout(()=>{
+        document.getElementById("message").innerText = "";
+    },1800);
+}
+
+function buyOxygen(){
+
+    if(player.vault >= 5){
+
+        player.vault -= 5;
+
+        player.oxygenLevel++;
+
+        player.oxygenMax += 25;
+
+        player.oxygen = player.oxygenMax;
+
+        setMessage("Oxygen Tank Upgraded");
+    }
+    else{
+        setMessage("Not Enough Diamonds");
+    }
+}
+
+function buyEngine(){
+
+    if(player.vault >= 7){
+
+        player.vault -= 7;
+
+        player.engineLevel++;
+
+        player.speed += 0.15;
+
+        setMessage("Engine Upgraded");
+    }
+    else{
+        setMessage("Not Enough Diamonds");
+    }
+}
+
+function distance(x1,y1,x2,y2){
+    return Math.hypot(x2-x1,y2-y1);
+}
+
+function spawnBubble(){
+
+    bubbles.push({
+
+        x:player.x - Math.cos(player.angle)*42,
+        y:player.y - Math.sin(player.angle)*42,
+
+        vx:-Math.cos(player.angle)*2 + (Math.random()-0.5),
+        vy:-Math.sin(player.angle)*2 + (Math.random()-0.5),
+
+        r:2 + Math.random()*4,
+
+        life:50
+    });
+}
+
+function explode(x,y){
+
+    for(let i=0;i<120;i++){
+
+        particles.push({
+
+            x,
+            y,
+
+            vx:(Math.random()-0.5)*12,
+            vy:(Math.random()-0.5)*12,
+
+            size:2+Math.random()*5,
+
+            life:70,
+
+            color:`hsl(${Math.random()*60},100%,60%)`
+        });
+    }
+}
+
+function collidePlatforms(){
+
+    for(let p of platforms){
+
+        if(
+            player.x + player.w/2 > p.x &&
+            player.x - player.w/2 < p.x + p.w &&
+            player.y + player.h/2 > p.y &&
+            player.y + player.h/2 < p.y + 18
+        ){
+            player.y = p.y - player.h/2;
+            player.vy = 0;
+        }
+    }
+}
+
+function update(){
+
+    if(!player.alive){
+
+        updateParticles();
+        return;
+    }
+
+    const underwater = player.y > WATER_LEVEL;
+
+    let accel = underwater ? player.speed*0.35 : player.speed;
+
+    if(keys["a"] || keys["arrowleft"]) player.vx -= accel;
+    if(keys["d"] || keys["arrowright"]) player.vx += accel;
+    if(keys["w"] || keys["arrowup"]) player.vy -= accel;
+    if(keys["s"] || keys["arrowdown"]) player.vy += accel;
+
+    if(underwater){
+
+        /*
+        =======================================
+        ARCHIMEDES LAW
+        Fvz = Vpkg
+        =======================================
+
+        Fvz = buoyant force
+        V = displaced water volume
+        p = water density
+        g = gravity
+
+        Simplified gameplay simulation:
+        deeper water pushes submarine upward.
+        */
+
+        const displacedVolume = 1.0;
+
+        const waterDensity = 1.0;
+
+        const gravity = 0.04;
+
+        const buoyancyForce =
+            displacedVolume *
+            waterDensity *
+            gravity;
+
+        player.vy -= buoyancyForce;
+
+        player.vx *= 0.97;
+        player.vy *= 0.97;
+
+        player.oxygen -= 0.018;
+
+        if(Math.abs(player.vx)+Math.abs(player.vy) > 0.4){
+            spawnBubble();
+        }
+    }
+    else{
+
+        player.vy += 0.25;
+
+        player.vx *= 0.92;
+        player.vy *= 0.99;
+
+        player.oxygen += 0.25;
+    }
+
+    player.oxygen = Math.max(0,
+        Math.min(player.oxygenMax,player.oxygen));
+
+    if(player.oxygen <= 0){
+
+        player.alive = false;
+
+        explode(player.x,player.y);
+
+        setMessage("CRITICAL FAILURE");
+    }
+
+    player.x += player.vx;
+    player.y += player.vy;
+
+    collidePlatforms();
+
+    player.x = Math.max(40,
+        Math.min(WORLD_WIDTH-40,player.x));
+
+    player.y = Math.max(50,
+        Math.min(WORLD_DEPTH,player.y));
+
+    const targetAngle = Math.atan2(
+        player.vy,
+        player.vx
+    );
+
+    if(Math.abs(player.vx)+Math.abs(player.vy) > 0.05){
+
+        player.angle +=
+            (targetAngle-player.angle)*0.12;
+    }
+
+    for(let d of diamonds){
+
+        if(d.collected) continue;
+
+        if(distance(player.x,player.y,d.x,d.y) < 36){
+
+            d.collected = true;
+
+            player.cargo++;
+
+            setMessage("Diamond Collected");
+        }
+    }
+
+    if(distance(player.x,player.y,
+        chest.x,chest.y) < 100){
+
+        setMessage("Press E to Deposit Cargo");
+
+        if(keys["e"] && player.cargo > 0){
+
+            player.vault += player.cargo;
+
+            player.cargo = 0;
+
+            setMessage("Cargo Deposited");
+        }
+    }
+
+    if(distance(player.x,player.y,
+        workshop.x,workshop.y) < 120){
+
+        document.getElementById("shop").style.display =
+            "block";
+    }
+    else{
+        document.getElementById("shop").style.display =
+            "none";
+    }
+
+    camera.x +=
+        ((player.x-canvas.width/2)-camera.x)*0.07;
+
+    camera.y +=
+        ((player.y-canvas.height/2)-camera.y)*0.07;
+
+    camera.x = Math.max(0,
+        Math.min(WORLD_WIDTH-canvas.width,camera.x));
+
+    camera.y = Math.max(0,
+        Math.min(WORLD_DEPTH-canvas.height,camera.y));
+
+    updateBubbles();
+    updateParticles();
+    updateHUD();
+}
+
+function updateHUD(){
+
+    const depth =
+        Math.max(0,
+            Math.floor((player.y-WATER_LEVEL)/10));
+
+    document.getElementById("depth").innerText =
+        `Depth: ${depth}m`;
+
+    document.getElementById("cargo").innerText =
+        `Cargo: ${player.cargo}`;
+
+    document.getElementById("vault").innerText =
+        `Vault: ${player.vault} 💎`;
+
+    document.getElementById("upgradeInfo").innerText =
+        `O₂ Tank Lv.${player.oxygenLevel} | Engine Lv.${player.engineLevel}`;
+
+    const percent =
+        player.oxygen/player.oxygenMax;
+
+    document.getElementById("oxygenBar").style.width =
+        `${percent*100}%`;
+
+    document.getElementById("oxygenText").innerText =
+        `${Math.ceil(player.oxygen)}s`;
+
+    if(percent < 0.3 && player.y > WATER_LEVEL){
+        document.body.style.setProperty("--blur","2px");
+    }
+    else{
+        document.body.style.setProperty("--blur","0px");
+    }   
+}
+
+function updateBubbles(){
+
+    for(let i=bubbles.length-1;i>=0;i--){
+
+        const b = bubbles[i];
+
+        b.x += b.vx;
+        b.y += b.vy;
+
+        b.life--;
+
+        if(b.life<=0){
+            bubbles.splice(i,1);
+        }
+    }
+}
+
+function updateParticles(){
+
+    for(let i=particles.length-1;i>=0;i--){
+
+        const p = particles[i];
+
+        p.x += p.vx;
+        p.y += p.vy;
+
+        p.life--;
+
+        if(p.life<=0){
+            particles.splice(i,1);
+        }
+    }
+}
+
+function drawBackground(){
+
+    const ratio =
+        Math.min(1,camera.y/WORLD_DEPTH);
+
+    const grad =
+        ctx.createLinearGradient(
+            0,0,0,canvas.height
+        );
+
+    grad.addColorStop(
+        0,
+        `rgb(${30-20*ratio},
+             ${140-120*ratio},
+             ${255-220*ratio})`
+    );
+
+    grad.addColorStop(
+        0.5,
+        `rgb(${10},
+             ${60-40*ratio},
+             ${120-90*ratio})`
+    );
+
+    grad.addColorStop(
+        1,
+        `rgb(2,5,20)`
+    );
+
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    ctx.fillStyle = "#87ceeb";
+
+    ctx.fillRect(
+        -camera.x,
+        -camera.y,
+        WORLD_WIDTH,
+        WATER_LEVEL
+    );
+
+    for(let i=0;i<120;i++){
+
+        ctx.fillStyle =
+            `rgba(255,255,255,${Math.random()*0.3})`;
+
+        ctx.fillRect(
+            (i*200-camera.x*0.2)%canvas.width,
+            (i*120-camera.y*0.1)%canvas.height,
+            2,
+            2
+        );
+    }
+}
+
+function drawPlatforms(){
+
+    for(let p of platforms){
+
+        ctx.fillStyle = "#16311d";
+
+        ctx.fillRect(p.x,p.y,p.w,14);
+
+        ctx.fillStyle = "#3d8b57";
+
+        ctx.fillRect(p.x,p.y,p.w,4);
+    }
+}
+
+function drawPlants(){
+
+    const t = performance.now()*0.002;
+
+    for(let p of plants){
+
+        ctx.save();
+
+        const sway =
+            Math.sin(t + p.x*0.1)*8;
+
+        ctx.translate(p.x,p.y);
+
+        ctx.rotate(sway*0.02);
+
+        let img = plant1;
+
+        if(p.type===1) img = plant2;
+        if(p.type===2) img = plant3;
+
+        ctx.drawImage(img,-20,-70,40,70);
+
+        ctx.restore();
+    }
+}
+
+function drawDiamonds(){
+
+    for(let d of diamonds){
+
+        if(d.collected) continue;
+
+        ctx.save();
+
+        ctx.translate(d.x,d.y);
+
+        ctx.shadowColor = "#66ffff";
+        ctx.shadowBlur = 30;
+
+        ctx.fillStyle = "#77ffff";
+
+        ctx.beginPath();
+
+        if(d.shape==="kite"){
+
+            ctx.moveTo(0,-18);
+            ctx.lineTo(14,0);
+            ctx.lineTo(0,24);
+            ctx.lineTo(-14,0);
+        }
+
+        if(d.shape==="emerald"){
+
+            ctx.moveTo(-12,-16);
+            ctx.lineTo(12,-16);
+            ctx.lineTo(18,0);
+            ctx.lineTo(12,16);
+            ctx.lineTo(-12,16);
+            ctx.lineTo(-18,0);
+        }
+
+        if(d.shape==="hex"){
+
+            for(let i=0;i<6;i++){
+
+                const a = i*Math.PI/3;
+
+                const x = Math.cos(a)*16;
+                const y = Math.sin(a)*16;
+
+                if(i===0) ctx.moveTo(x,y);
+                else ctx.lineTo(x,y);
+            }
+        }
+
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+    }
+}
+
+function drawPlayer(){
+
+    ctx.save();
+
+    ctx.translate(player.x,player.y);
+
+    ctx.rotate(player.angle);
+
+    const bodyGradient =
+        ctx.createLinearGradient(-40,0,40,0);
+
+    bodyGradient.addColorStop(0,"#b88600");
+    bodyGradient.addColorStop(0.5,"#ffe44d");
+    bodyGradient.addColorStop(1,"#c99800");
+
+    ctx.fillStyle = bodyGradient;
+
+    ctx.beginPath();
+    ctx.roundRect(-45,-20,90,40,20);
+    ctx.fill();
+
+    ctx.fillStyle = "#cfffff";
+
+    ctx.beginPath();
+    ctx.arc(12,0,11,0,Math.PI*2);
+    ctx.fill();
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = "#555";
+
+    ctx.save();
+
+    ctx.translate(-50,0);
+
+    const speed =
+        Math.abs(player.vx)+Math.abs(player.vy);
+
+    ctx.rotate(
+        performance.now()*0.02*(1+speed*2)
+    );
+
+    for(let i=0;i<3;i++){
+
+        ctx.rotate(Math.PI*2/3);
+
+        ctx.fillRect(0,-2,16,4);
+    }
+
+    ctx.restore();
+
+    ctx.restore();
+}
+
+function drawBubbles(){
+
+    for(let b of bubbles){
+
+        ctx.fillStyle =
+            `rgba(255,255,255,${b.life/50})`;
+
+        ctx.beginPath();
+
+        ctx.arc(
+            b.x,
+            b.y,
+            b.r,
+            0,
+            Math.PI*2
+        );
+
+        ctx.fill();
+    }
+}
+
+function drawParticles(){
+
+    for(let p of particles){
+
+        ctx.fillStyle = p.color;
+
+        ctx.fillRect(
+            p.x,
+            p.y,
+            p.size,
+            p.size
+        );
+    }
+}
+
+function drawWorld(){
+
+    ctx.save();
+
+    ctx.translate(-camera.x,-camera.y);
+
+    drawPlatforms();
+
+    drawPlants();
+
+    drawDiamonds();
+
+    ctx.drawImage(
+        chestImg,
+        chest.x-45,
+        chest.y-70,
+        90,
+        90
+    );
+
+    ctx.drawImage(
+        workshopImg,
+        workshop.x-55,
+        workshop.y-90,
+        110,
+        110
+    );
+
+    drawPlayer();
+
+    drawBubbles();
+
+    drawParticles();
+
+    ctx.restore();
+}
+
+CanvasRenderingContext2D.prototype.roundRect =
+function(x,y,w,h,r){
+
+    this.beginPath();
+
+    this.moveTo(x+r,y);
+    this.lineTo(x+w-r,y);
+
+    this.quadraticCurveTo(
+        x+w,y,
+        x+w,y+r
+    );
+
+    this.lineTo(x+w,y+h-r);
+
+    this.quadraticCurveTo(
+        x+w,y+h,
+        x+w-r,y+h
+    );
+
+    this.lineTo(x+r,y+h);
+
+    this.quadraticCurveTo(
+        x,y+h,
+        x,y+h-r
+    );
+
+    this.lineTo(x,y+r);
+
+    this.quadraticCurveTo(
+        x,y,
+        x+r,y
+    );
+
+    this.closePath();
+};
+
+function loop(){
+
+    update();
+
+    drawBackground();
+
+    drawWorld();
+
+    requestAnimationFrame(loop);
+}
+
+loop();
+
+</script>
+</body>
+</html>
